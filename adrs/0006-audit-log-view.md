@@ -52,8 +52,9 @@ these gaps:
    `UseExceptionHandler()`, so an unexpected failure returns a 500 problem response saying the
    change wasn't saved, and the UI shows it like any other error.
 4. **An admin-only, filtered query.** Add an `Admin` authorization policy to the API that requires
-   a `groups` claim containing `Authorization:AdminGroup` (default `proxy-admins`, the same
-   default as the UI's `ADMIN_GROUP_CLAIM`). `GET /api/audit-log` requires that policy. It takes
+   a `groups` claim containing `Authorization:AdminGroup`. When that isn't set, the API uses the
+   UI's `ADMIN_GROUP_CLAIM`, which the API container reads from the same env file, and then
+   `proxy-admins`. `GET /api/audit-log` requires that policy. It takes
    these filters: `from`/`to` (applied to `OccurredAt`), `resourceType`, `operation`, `actor`
    (case-insensitive substring match on actor name or ID), `search` (case-insensitive substring
    match on resource name), and `page`/`pageSize` (default 25, max 100). It returns a
@@ -99,8 +100,9 @@ these gaps:
 - Every command now carries `ActorName`, so endpoints share one claims helper.
 - The API's admin check depends on the access token carrying a `groups` claim. If Authentik
   doesn't include it today, its provider needs a scope mapping that does.
-- `AdminGroup` is configured in two places, the UI's `ADMIN_GROUP_CLAIM` and the API's
-  `Authorization:AdminGroup`, and they must name the same group.
+- One setting, `ADMIN_GROUP_CLAIM`, names the admin group for both the UI and the API.
+  `Authorization:AdminGroup` can still override it for the API, and `deploy.sh` warns when an
+  override names a different group.
 - Calls to the Files service can't join the database transaction. When a certificate is created,
   its assets are committed in the Files service before the transaction commits. If the database
   commit then fails, the assets are left committed to a certificate that doesn't exist. This needs

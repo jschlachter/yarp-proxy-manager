@@ -20,13 +20,24 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// Registers authorization with the <c>Admin</c> policy: a <c>groups</c> claim containing
-    /// <c>Authorization:AdminGroup</c>. The group is read through options when the policy is built,
-    /// so test hosts can override it.
+    /// <c>Authorization:AdminGroup</c>, else the UI's <c>ADMIN_GROUP_CLAIM</c>, else
+    /// <c>proxy-admins</c>. The group is read through options when the policy is built, so test
+    /// hosts can override it.
     /// </summary>
     public static IServiceCollection AddProxyManagerAuthorization(
         this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<AdminAuthorizationOptions>(configuration.GetSection(AdminAuthorizationOptions.Section));
+        var section = configuration.GetSection(AdminAuthorizationOptions.Section);
+        services.AddOptions<AdminAuthorizationOptions>()
+            .Bind(section)
+            .Configure(options =>
+            {
+                if (string.IsNullOrWhiteSpace(section[nameof(AdminAuthorizationOptions.AdminGroup)])
+                    && configuration[AdminAuthorizationOptions.UiAdminGroupKey] is { Length: > 0 } uiGroup)
+                {
+                    options.AdminGroup = uiGroup;
+                }
+            });
         services.AddAuthorization();
         services.AddOptions<AuthorizationOptions>()
             .Configure<IOptions<AdminAuthorizationOptions>>((options, admin) =>

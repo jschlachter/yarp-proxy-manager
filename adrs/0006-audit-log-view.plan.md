@@ -150,14 +150,15 @@ claim.
 - API:
   - Add `Handlers/GetAuditLogHandler.cs`, which maps the query to an `AuditLogFilter`, calls
     `QueryAsync`, and returns a `PagedResult<AuditLogEntryDto>`.
-  - Add an options class bound to `Authorization` with `AdminGroup` (default `proxy-admins`), and
-    an `Admin` policy that requires a `groups` claim with that value. Register it in a
+  - Add an options class bound to `Authorization` with `AdminGroup` (falling back to the UI's
+    `ADMIN_GROUP_CLAIM`, then `proxy-admins`), and an `Admin` policy that requires a `groups`
+    claim with that value. Register it in a
     `ServiceCollectionExtensions` method.
   - Add `Endpoints/AuditLogEndpoints.cs`, with `MapGroup("/api/audit-log").RequireAuthorization("Admin")`
     and `MapGet("/")`.
-  - Add `Authorization__AdminGroup` to `systemd/proxymanager.env.example` next to
-    `ADMIN_GROUP_CLAIM`, with a comment that the two must name the same group. The API unit
-    already reads that file through `EnvironmentFile=`.
+  - Document `Authorization__AdminGroup` in `systemd/proxymanager.env.example` as an optional
+    override of `ADMIN_GROUP_CLAIM`. The API unit already reads that file through
+    `EnvironmentFile=`.
   - The endpoint validates its query string:
     - `page` must be at least 1.
     - `pageSize` must be between 1 and 100. The default is 25.
@@ -280,10 +281,11 @@ Deviations from the tasks above, and how the checks were run:
   was stopped (`podman stop`) and the host saved from the UI. The form showed "The change was not
   saved." Once the database was back, the host still had its old destination, and the audit log
   still had the same number of entries.
-- **Admin group mismatch on upgrade.** `systemd/proxymanager/deploy.sh` now warns when
-  `ADMIN_GROUP_CLAIM` and `Authorization__AdminGroup` in the installed env file name different
-  groups. An existing site whose UI group isn't `proxy-admins` must add `Authorization__AdminGroup`;
-  otherwise admins see Audit Log but the API refuses them with 403. The migration renames
+- **Admin group on upgrade.** A first deploy returned 403 to an admin: the site set only
+  `ADMIN_GROUP_CLAIM=ypm admins`, and the API fell back to `proxy-admins`. The API now uses
+  `ADMIN_GROUP_CLAIM` when `Authorization:AdminGroup` isn't set, so existing env files need no
+  change. `systemd/proxymanager/deploy.sh` warns only when an explicit `Authorization__AdminGroup`
+  names a different group. The migration renames
   `proxy_host_id`, so the old API image can't run against a migrated database.
 - **Pre-existing test issues, not fixed here.**
   - Run in parallel, the API integration tests fail often with Wolverine

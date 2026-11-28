@@ -43,15 +43,15 @@ else
     exit 1
 fi
 
-# The UI (ADMIN_GROUP_CLAIM) and the API (Authorization__AdminGroup) must name the same admin
-# group (ADR 0006); both default to proxy-admins. A mismatch shows admins the Audit Log page but
-# has the API refuse them, so warn here where the cause is visible.
+# The API uses ADMIN_GROUP_CLAIM unless Authorization__AdminGroup overrides it (ADR 0006). An
+# override naming a different group shows admins the Audit Log page but has the API refuse them,
+# so warn here where the cause is visible.
 env_value() { sed -n "s/^$1=//p" "$ENV_DEST" | tail -n 1; }
 ui_admin_group="$(env_value ADMIN_GROUP_CLAIM)"
 api_admin_group="$(env_value Authorization__AdminGroup)"
-if [ "${ui_admin_group:-proxy-admins}" != "${api_admin_group:-proxy-admins}" ]; then
-    echo "WARNING: ADMIN_GROUP_CLAIM='${ui_admin_group:-proxy-admins}' but Authorization__AdminGroup='${api_admin_group:-proxy-admins}' in $ENV_DEST." >&2
-    echo "         Set both to the same group, or admins get 403 from the audit log API." >&2
+if [ -n "$api_admin_group" ] && [ "${ui_admin_group:-proxy-admins}" != "$api_admin_group" ]; then
+    echo "WARNING: ADMIN_GROUP_CLAIM='${ui_admin_group:-proxy-admins}' but Authorization__AdminGroup='$api_admin_group' in $ENV_DEST." >&2
+    echo "         Remove Authorization__AdminGroup or set it to the same group, or admins get 403 from the audit log API." >&2
 fi
 
 # --- Secrets -------------------------------------------------------------------------------------

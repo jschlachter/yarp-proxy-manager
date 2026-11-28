@@ -4,15 +4,19 @@
 
 ## Goal
 
-Any signed-in user can open **Audit Log** in the UI and see management activity for proxy hosts
-and certificates, newest first. Each entry shows who made the change, what changed and when. The
-list can be filtered by time range, resource type, operation, actor and resource name. The page
-size is 25, 50 or 100, and the user moves through pages. Each entry opens a dialog that shows the
-state before and after the change.
+An administrator can open **Audit Log** in the UI and see management activity for proxy hosts
+and certificates, newest first. Users who aren't administrators don't see it and can't reach its
+data, in the UI or in the API. Every change is saved together with its audit entry: if either
+fails, both are rolled back and the user sees an error. Each entry shows who made the change,
+what changed and when. The list can be filtered by time range, resource type, operation, actor
+and resource name. The page size is 25, 50 or 100, and the user moves through pages. Each entry
+opens a dialog that shows the state before and after the change.
 
 **Out of scope:**
-- Role-based access to the audit log. Every authenticated user can see it for now.
-- Retention and purging (`AuditOptions.RetentionDays` is still unused).
+- Finer-grained roles for the audit log, such as product owner or security. Administrators only
+  for now.
+- Retention and purging. Entries are kept forever (`AuditOptions.RetentionDays` stays unused).
+- Making domain-event publishing atomic with the change (an outbox).
 - Auditing the files service, logins, or proxy traffic.
 - Exporting entries, and "history" links from the host and certificate detail pages.
 - Backfilling actor or resource names on existing rows.
@@ -74,7 +78,35 @@ state before and after the change.
 carry it, add the `profile` scope to the API's Authentik provider. Don't switch to a different
 claim.
 
-### 3. Write audit entries for every mutation — [ ] todo
+### 3. Save each change and its audit entry in one transaction — [ ] todo
+
+- Core: add `SeedWork/IUnitOfWork.cs` with
+  `Task ExecuteInTransactionAsync(Func<CancellationToken, Task> work, CancellationToken ct)`.
+- Infrastructure:
+  - `PostgresUnitOfWork(ProxyManagerDbContext db)`: `await using var tx = await
+    db.Database.BeginTransactionAsync(ct)`, run `work`, then `tx.CommitAsync(ct)`. An exception
+    disposes the transaction uncommitted, which rolls it back. The repositories share the scoped
+    `DbContext`, so their `SaveChangesAsync` calls join the transaction.
+  - `InMemoryUnitOfWork`: runs `work` and nothing else.
+  - Register `PostgresUnitOfWork` in `AddProxyManagerInfrastructure()`.
+- API `Program.cs` (through a `ServiceCollectionExtensions` method): add `AddProblemDetails()` and
+  `UseExceptionHandler()`, so an unhandled exception returns a 500 problem response. Set its
+  detail to "The change was not saved." and don't include exception text.
+- Add a `FakeUnitOfWork` test fake that runs the work, and can be told to throw after it, to
+  simulate a failed commit.
+
+**Verify:**
+- Integration test `PostgresUnitOfWorkTests` (Testcontainers): a proxy host add plus an audit
+  append inside the transaction, followed by a thrown exception, leaves neither row in the
+  database. Without the exception, both rows are there.
+- Unit test: the exception handler returns a 500 problem response with that detail.
+
+### 4. Write audit entries for every mutation — [ ] todo
+
+- Every handler below injects `IUnitOfWork` and puts its repository write and its
+  `auditLog.AppendAsync` inside one `ExecuteInTransactionAsync` call. Validation and lookups stay
+  outside it. The domain event is built only after the call returns, so a rollback publishes
+  nothing.
 
 - Proxy host handlers (create, update, delete):
   - Pass `AuditResourceType.ProxyHost`, `ResourceName` (the first domain name) and `ActorName`.
@@ -87,8 +119,9 @@ claim.
   - Inject `IAuditLogRepository`.
   - Append `Created`, `Updated` and `Deleted` entries for the `Certificate`, with the DTO from
     `GetCertificatesHandler.MapToDto` as the before and after state, and `ResourceName = cert.Name`.
-  - In `CreateCertificateHandler`, append the entry after the asset commits succeed, so a failed
-    create doesn't leave an entry behind.
+  - In `CreateCertificateHandler`, put the certificate add, the Files asset commits and the audit
+    append in the transaction, in that order. A failed asset commit then rolls back the
+    certificate and its entry, and the uncommitted assets are swept as staged.
 
 **Verify:**
 - Extend the existing handler tests in `tests/ProxyManager.API.Tests/Unit/Handlers/`, using
@@ -99,8 +132,14 @@ claim.
     certificate ID.
   - No certificate entry's state contains the passphrase.
   - `CreateProxyHostHandler` now stores the new state.
+  - For one proxy host handler and one certificate handler: when `FakeAuditLogRepository` throws
+    on append, the handler throws and returns no event. The rollback itself is covered by the
+    task 3 integration test.
+- Integration test in `ProxyHostEndpointsTests`: make the audit append fail (replace
+  `IAuditLogRepository` with a throwing one in the test host), `POST` a host, and check the
+  response is a 500 problem and `GET /api/proxyhosts` doesn't contain it.
 
-### 4. `GET /api/audit-log` — [ ] todo
+### 5. `GET /api/audit-log` (administrators only) — [ ] todo
 
 - Core:
   - Add `Messages/Queries/GetAuditLogQuery.cs`, which carries the filter fields and
@@ -111,8 +150,14 @@ claim.
 - API:
   - Add `Handlers/GetAuditLogHandler.cs`, which maps the query to an `AuditLogFilter`, calls
     `QueryAsync`, and returns a `PagedResult<AuditLogEntryDto>`.
-  - Add `Endpoints/AuditLogEndpoints.cs`, with `MapGroup("/api/audit-log").RequireAuthorization()`
+  - Add an options class bound to `Authorization` with `AdminGroup` (default `proxy-admins`), and
+    an `Admin` policy that requires a `groups` claim with that value. Register it in a
+    `ServiceCollectionExtensions` method.
+  - Add `Endpoints/AuditLogEndpoints.cs`, with `MapGroup("/api/audit-log").RequireAuthorization("Admin")`
     and `MapGet("/")`.
+  - Add `Authorization__AdminGroup` to `systemd/proxymanager.env.example` next to
+    `ADMIN_GROUP_CLAIM`, with a comment that the two must name the same group. The API unit
+    already reads that file through `EnvironmentFile=`.
   - The endpoint validates its query string:
     - `page` must be at least 1.
     - `pageSize` must be between 1 and 100. The default is 25.
@@ -123,17 +168,21 @@ claim.
   - Call `app.MapAuditLogEndpoints()` in `Program.cs`.
 
 **Verify:**
+- Decode a real Authentik access token in the dev setup and check it carries `groups`. If it
+  doesn't, add a scope mapping for groups to the API's Authentik provider. Don't switch to a
+  different claim.
 - Unit-test `GetAuditLogHandler`: the filters are passed through, the DTO is mapped, and the
   `PagedResult` totals are correct.
 - Add `tests/ProxyManager.API.Tests/Integration/AuditLogEndpointsTests.cs`, following
   `ProxyHostEndpointsTests`:
   - An unauthenticated request gets 401.
+  - A signed-in user without the admin group gets 403.
   - Creating a host and then a certificate returns both entries, newest first.
   - `resourceType=Certificate` returns only the certificate entry.
   - `pageSize=1` returns `TotalCount = 2`.
   - `pageSize=500` and `from > to` each return 400.
 
-### 5. UI: client, BFF route, module — [ ] todo
+### 6. UI: client, BFF route, module — [ ] todo
 
 - `src/ProxyManager.UI/types`: add the `AuditLogEntry` type.
 - `lib/proxy-manager-client.ts`: add `listAuditLog(session, params)`, which builds the query
@@ -141,18 +190,23 @@ claim.
 - `app/api/audit-log/route.ts`:
   - Add a `GET` handler that passes through only the known query parameters and clamps
     `pageSize` to 100, following `app/api/certificates/route.ts`.
-  - Don't add an admin check.
-- `lib/modules.ts`: add `{ label: "Audit Log", href: "/audit-log", icon: HistoryIcon, enabled: true }`.
+  - Return 403 when `!session.isAdmin`, like `app/api/routes/route.ts`.
+- `lib/modules.ts`: add `adminOnly?: boolean` to `Module`, and add
+  `{ label: "Audit Log", href: "/audit-log", icon: HistoryIcon, enabled: true, adminOnly: true }`.
+- `components/SidebarNav.tsx`: take an `isAdmin` prop and hide `adminOnly` modules when it is
+  false. `app/(dashboard)/layout.tsx` passes `session.isAdmin`.
 
 **Verify:**
 - Add a Jest test under `tests/unit/api/` for the BFF route: parameters are passed through,
-  unknown parameters are dropped, `pageSize` is clamped, and upstream errors map to a problem
-  response.
+  unknown parameters are dropped, `pageSize` is clamped, a non-admin session gets 403, and
+  upstream errors map to a problem response.
+- Jest test for `SidebarNav`: Audit Log is shown for an admin and hidden otherwise.
 - Update `tests/e2e/modules.spec.ts` to expect the new navigation entry.
 
-### 6. UI: audit log page — [ ] todo
+### 7. UI: audit log page — [ ] todo
 
-- `app/(dashboard)/audit-log/page.tsx`: the page header (title "Audit Log", with the
+- `app/(dashboard)/audit-log/page.tsx`: redirect a non-admin to `/`, like
+  `app/(dashboard)/certificates/new/page.tsx`. Then render the page header (title "Audit Log", with the
   `text-gradient` style used on other pages), plus `AuditLogClient`.
 - `app/(dashboard)/audit-log/AuditLogClient.tsx`:
   - **State:** the filters and page are read from and written to the URL search parameters
@@ -190,8 +244,13 @@ claim.
   entry, filter by resource type, and open its details.
 - Manual check in the browser with `npm run dev` and "Launch It All": edit a host, assign a
   certificate, and delete a certificate. Each change appears with the actor's name, and the
-  filters and page size behave as expected.
+  filters and page size behave as expected. Sign in as a user outside the admin group: Audit Log
+  isn't in the navigation, `/audit-log` redirects, and `/api/audit-log` returns 403.
+- Manual check: stop PostgreSQL mid-session, edit a host, and check the UI shows the
+  "change was not saved" error and the host is unchanged once the database is back.
 
 ## Open questions
 
 None. The actor name is the Authentik username (`preferred_username`), as decided on 2026-10-04.
+Admin-only access, the transaction requirement and keeping entries forever come from PRD 0006,
+as decided on 2026-11-28.

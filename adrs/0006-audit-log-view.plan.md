@@ -1,6 +1,6 @@
 # Plan: Audit log view (ADR 0006)
 
-**Status:** Ready
+**Status:** Implemented — awaiting review
 
 ## Goal
 
@@ -23,7 +23,7 @@ opens a dialog that shows the state before and after the change.
 
 ## Tasks
 
-### 1. Generalize the audit entry — [ ] todo
+### 1. Generalize the audit entry — [x] done
 
 - `src/ProxyManager.Core/AggregatesModel/AuditLogAggregate/AuditLogEntry.cs`:
   - Add `public enum AuditResourceType { ProxyHost, Certificate }`.
@@ -61,7 +61,7 @@ opens a dialog that shows the state before and after the change.
 - Apply the migration to a database with existing rows. Check that they read back as `ProxyHost`
   with the same `resource_id`.
 
-### 2. Carry the actor's name on commands — [ ] todo
+### 2. Carry the actor's name on commands — [x] done
 
 - Add `src/ProxyManager.API/Endpoints/ClaimsPrincipalExtensions.cs`, following the files
   service's version: `GetActorId()` reads `NameIdentifier`, then `sub`, then `"unknown"`, and
@@ -78,7 +78,7 @@ opens a dialog that shows the state before and after the change.
 carry it, add the `profile` scope to the API's Authentik provider. Don't switch to a different
 claim.
 
-### 3. Save each change and its audit entry in one transaction — [ ] todo
+### 3. Save each change and its audit entry in one transaction — [x] done
 
 - Core: add `SeedWork/IUnitOfWork.cs` with
   `Task ExecuteInTransactionAsync(Func<CancellationToken, Task> work, CancellationToken ct)`.
@@ -101,7 +101,7 @@ claim.
   database. Without the exception, both rows are there.
 - Unit test: the exception handler returns a 500 problem response with that detail.
 
-### 4. Write audit entries for every mutation — [ ] todo
+### 4. Write audit entries for every mutation — [x] done
 
 - Every handler below injects `IUnitOfWork` and puts its repository write and its
   `auditLog.AppendAsync` inside one `ExecuteInTransactionAsync` call. Validation and lookups stay
@@ -139,7 +139,7 @@ claim.
   `IAuditLogRepository` with a throwing one in the test host), `POST` a host, and check the
   response is a 500 problem and `GET /api/proxyhosts` doesn't contain it.
 
-### 5. `GET /api/audit-log` (administrators only) — [ ] todo
+### 5. `GET /api/audit-log` (administrators only) — [x] done
 
 - Core:
   - Add `Messages/Queries/GetAuditLogQuery.cs`, which carries the filter fields and
@@ -182,7 +182,7 @@ claim.
   - `pageSize=1` returns `TotalCount = 2`.
   - `pageSize=500` and `from > to` each return 400.
 
-### 6. UI: client, BFF route, module — [ ] todo
+### 6. UI: client, BFF route, module — [x] done
 
 - `src/ProxyManager.UI/types`: add the `AuditLogEntry` type.
 - `lib/proxy-manager-client.ts`: add `listAuditLog(session, params)`, which builds the query
@@ -203,7 +203,7 @@ claim.
 - Jest test for `SidebarNav`: Audit Log is shown for an admin and hidden otherwise.
 - Update `tests/e2e/modules.spec.ts` to expect the new navigation entry.
 
-### 7. UI: audit log page — [ ] todo
+### 7. UI: audit log page — [x] done
 
 - `app/(dashboard)/audit-log/page.tsx`: redirect a non-admin to `/`, like
   `app/(dashboard)/certificates/new/page.tsx`. Then render the page header (title "Audit Log", with the
@@ -248,6 +248,44 @@ claim.
   isn't in the navigation, `/audit-log` redirects, and `/api/audit-log` returns 403.
 - Manual check: stop PostgreSQL mid-session, edit a host, and check the UI shows the
   "change was not saved" error and the host is unchanged once the database is back.
+
+## Implementation notes
+
+Deviations from the tasks above, and how the checks were run:
+
+- **Problem detail on reads.** The exception handler says "The change was not saved." only for
+  writes. A failed `GET`/`HEAD` says "An unexpected error occurred.", because nothing was being
+  saved.
+- **`ActorName` is an optional trailing parameter** (`= null`) on each command, so existing call
+  sites and tests that don't care about it stay unchanged.
+- **Shared in-memory query.** `InMemoryAuditLogRepository.Query` is a public static method that the
+  test fake `FakeAuditLogRepository` reuses, so the filter logic exists once outside Postgres.
+- **Back button.** Filters are written with `router.replace`, as planned, so changing a filter adds
+  no history entry. A filtered view still survives reload, a shared link, and Back after
+  following a resource link (checked in the browser).
+- **Stored state keys are PascalCase** (`"Destination"`), matching the proxy host entries written
+  before this change. The details dialog shows them as stored.
+- **Certificate assignment has no UI.** The manual check assigned a certificate through
+  `PUT /api/proxyhosts/{id}/certificate` and saw the `Updated` entry with `CertificateId` changed.
+- **Claims check.** A real Authentik access token (`scripts/get-token.sh`, scopes `openid profile`)
+  carries `preferred_username` and a `groups` array. The proxy's browser login requests the same
+  `profile` scope. No Authentik change was needed.
+- **How the manual checks were run.** "Launch It All" with a real Authentik login wasn't possible
+  here. Development's database is the shared lab one, and this migration would break the deployed
+  API there. The checks ran instead against a throwaway Postgres, the API configured through
+  `Authentication:Schemes:Bearer` with a locally signed JWT, and `next dev` with `DEV_AUTH_*`.
+  Playwright drove the browser, with `/manage/api/**` rewritten to `/api/**` as the proxy does.
+  Two certificates were seeded with SQL, because the Files service wasn't running.
+- **Pre-existing test issues, not fixed here.**
+  - Run in parallel, the API integration tests fail often with Wolverine
+    `IndeterminateRoutesException` (30 of 75 on `main`). Serially (`--parallel none`) they all
+    pass except `FileAssetClientTests`, whose Files host fails to start here.
+  - Some existing e2e specs target fields the forms no longer have, such as `#upstreamUrl`.
+    `modules.spec.ts` "navigating to Health Checks page works" fails with a strict-mode selector
+    error.
+  - `npm run build` fails its type check on four existing unit-test files (`tests/unit/api/routes*.test.ts`,
+    `tests/unit/lib/proxy-manager-client.test.ts`), which are unchanged from `main`. The app code
+    compiles, and Jest passes.
 
 ## Open questions
 

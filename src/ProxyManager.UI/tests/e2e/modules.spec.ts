@@ -53,4 +53,13 @@ test.describe("Module registry sidebar", () => {
     expect(labels).toContain("Routes");
     expect(labels).toContain("Health Checks");
   });
+
+  test("Audit Log module appears in sidebar for an admin and opens the page", async ({ page }) => {
+    await page.goto("/routes");
+    const auditLink = page.locator("nav a", { hasText: "Audit Log" });
+    await expect(auditLink).toBeVisible();
+    await auditLink.click();
+    await expect(page).toHaveURL("/audit-log");
+    await expect(page.getByRole("heading", { name: "Audit Log" })).toBeVisible();
+  });
 });

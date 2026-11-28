@@ -276,6 +276,15 @@ Deviations from the tasks above, and how the checks were run:
   `Authentication:Schemes:Bearer` with a locally signed JWT, and `next dev` with `DEV_AUTH_*`.
   Playwright drove the browser, with `/manage/api/**` rewritten to `/api/**` as the proxy does.
   Two certificates were seeded with SQL, because the Files service wasn't running.
+- **Database down mid-edit (task 7) — checked.** With an edit page open, the throwaway Postgres
+  was stopped (`podman stop`) and the host saved from the UI. The form showed "The change was not
+  saved." Once the database was back, the host still had its old destination, and the audit log
+  still had the same number of entries.
+- **Admin group mismatch on upgrade.** `systemd/proxymanager/deploy.sh` now warns when
+  `ADMIN_GROUP_CLAIM` and `Authorization__AdminGroup` in the installed env file name different
+  groups. An existing site whose UI group isn't `proxy-admins` must add `Authorization__AdminGroup`;
+  otherwise admins see Audit Log but the API refuses them with 403. The migration renames
+  `proxy_host_id`, so the old API image can't run against a migrated database.
 - **Pre-existing test issues, not fixed here.**
   - Run in parallel, the API integration tests fail often with Wolverine
     `IndeterminateRoutesException` (30 of 75 on `main`). Serially (`--parallel none`) they all

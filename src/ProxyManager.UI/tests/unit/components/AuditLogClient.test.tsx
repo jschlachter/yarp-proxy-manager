@@ -109,6 +109,23 @@ describe("AuditLogClient", () => {
     expect(replace).toHaveBeenCalledWith("/audit-log?actor=ali", { scroll: false });
   });
 
+  it("keeps a select change made while a text filter is still debouncing", async () => {
+    jest.useFakeTimers();
+    respondWith({});
+    // Like Next, re-render with the new search params after router.replace.
+    replace.mockImplementation((url: string) => {
+      search = url.split("?")[1] ?? "";
+    });
+    const { rerender } = render(<AuditLogClient />);
+
+    fireEvent.change(screen.getByLabelText("Actor"), { target: { value: "ali" } });
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "Deleted" } });
+    rerender(<AuditLogClient />);
+    act(() => jest.advanceTimersByTime(300));
+
+    expect(replace).toHaveBeenLastCalledWith("/audit-log?operation=Deleted&actor=ali", { scroll: false });
+  });
+
   it("disables Previous on the first page and Next on the last", async () => {
     respondWith({ items: [entry()], totalCount: 1 });
 

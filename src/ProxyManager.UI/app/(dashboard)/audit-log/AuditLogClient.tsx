@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -295,11 +295,17 @@ function DebouncedInput({
     setDraft(value);
   }
 
+  // The timer must call the latest onCommit: an older one would rebuild the URL from the search
+  // params of its own render and undo a filter changed while the timer was pending.
+  const commitRef = useRef(onCommit);
+  useEffect(() => {
+    commitRef.current = onCommit;
+  });
+
   useEffect(() => {
     if (draft.trim() === value) return;
-    const timer = setTimeout(() => onCommit(draft.trim()), TEXT_DEBOUNCE_MS);
+    const timer = setTimeout(() => commitRef.current(draft.trim()), TEXT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-    // onCommit is recreated each render; the draft and URL value are what matter.
   }, [draft, value]);
 
   return (

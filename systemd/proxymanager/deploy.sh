@@ -43,6 +43,17 @@ else
     exit 1
 fi
 
+# The UI (ADMIN_GROUP_CLAIM) and the API (Authorization__AdminGroup) must name the same admin
+# group (ADR 0006); both default to proxy-admins. A mismatch shows admins the Audit Log page but
+# has the API refuse them, so warn here where the cause is visible.
+env_value() { sed -n "s/^$1=//p" "$ENV_DEST" | tail -n 1; }
+ui_admin_group="$(env_value ADMIN_GROUP_CLAIM)"
+api_admin_group="$(env_value Authorization__AdminGroup)"
+if [ "${ui_admin_group:-proxy-admins}" != "${api_admin_group:-proxy-admins}" ]; then
+    echo "WARNING: ADMIN_GROUP_CLAIM='${ui_admin_group:-proxy-admins}' but Authorization__AdminGroup='${api_admin_group:-proxy-admins}' in $ENV_DEST." >&2
+    echo "         Set both to the same group, or admins get 403 from the audit log API." >&2
+fi
+
 # --- Secrets -------------------------------------------------------------------------------------
 # Podman secrets are per-user. The OIDC client secret is issued by Authentik, so it can't be
 # generated here; take it from OIDC_CLIENT_SECRET or a prompt, only when the secret is missing.

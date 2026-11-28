@@ -24,7 +24,7 @@ public class DeleteProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new DeleteProxyHostHandler(repo, auditLog);
+        var handler = new DeleteProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         await handler.Handle(new DeleteProxyHostCommand(host.Id, "actor-1"), CancellationToken.None);
 
@@ -37,7 +37,7 @@ public class DeleteProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new DeleteProxyHostHandler(repo, auditLog);
+        var handler = new DeleteProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         await Assert.ThrowsAsync<ProxyHostNotFoundException>(() =>
             handler.Handle(new DeleteProxyHostCommand(Guid.NewGuid(), "actor-1"), CancellationToken.None));
@@ -49,7 +49,7 @@ public class DeleteProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new DeleteProxyHostHandler(repo, auditLog);
+        var handler = new DeleteProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         await handler.Handle(new DeleteProxyHostCommand(host.Id, "actor-99"), CancellationToken.None);
 
@@ -57,7 +57,7 @@ public class DeleteProxyHostHandlerTests
         var entry = auditLog.Entries[0];
         Assert.Equal(AuditOperation.Deleted, entry.Operation);
         Assert.Equal("actor-99", entry.ActorId);
-        Assert.Equal(host.Id, entry.ProxyHostId);
+        Assert.Equal(host.Id, entry.ResourceId);
         Assert.NotNull(entry.PreviousState);
         Assert.Null(entry.NewState);
     }
@@ -68,7 +68,7 @@ public class DeleteProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo, "deleted-domain.example.com");
         var auditLog = new FakeAuditLogRepository();
-        var handler = new DeleteProxyHostHandler(repo, auditLog);
+        var handler = new DeleteProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var @event = await handler.Handle(new DeleteProxyHostCommand(host.Id, "actor-1"), CancellationToken.None);
 
@@ -76,5 +76,21 @@ public class DeleteProxyHostHandlerTests
         Assert.IsType<ProxyHostDeletedEvent>(@event);
         Assert.Equal(host.Id, @event.Id);
         Assert.Contains("deleted-domain.example.com", @event.DomainNames);
+    }
+
+    [Fact]
+    public async Task Handle_ExistingId_RecordsResourceTypeNameAndActorName()
+    {
+        var repo = new FakeProxyHostRepository();
+        var host = SeedHost(repo);
+        var auditLog = new FakeAuditLogRepository();
+        var handler = new DeleteProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
+
+        await handler.Handle(new DeleteProxyHostCommand(host.Id, "actor-99", "alice"), CancellationToken.None);
+
+        var entry = Assert.Single(auditLog.Entries);
+        Assert.Equal(AuditResourceType.ProxyHost, entry.ResourceType);
+        Assert.Equal(host.DomainNames[0], entry.ResourceName);
+        Assert.Equal("alice", entry.ActorName);
     }
 }

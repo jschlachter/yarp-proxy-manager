@@ -68,16 +68,13 @@ public static class ProxyHostEndpoints
                     title: "Validation error",
                     detail: "'destinationUri' must be a valid absolute http or https URI.");
 
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
-
             var command = new CreateProxyHostCommand(
                 request.DomainNames ?? [],
                 request.DestinationUri,
-                actorId,
+                user.GetActorId(),
                 request.TlsMode,
-                request.HealthCheck);
+                request.HealthCheck,
+                user.GetActorName());
 
             try
             {
@@ -106,13 +103,10 @@ public static class ProxyHostEndpoints
             IMessageBus bus,
             CancellationToken ct) =>
         {
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
 
             try
             {
-                await bus.InvokeAsync(new DeleteProxyHostCommand(id, actorId), ct);
+                await bus.InvokeAsync(new DeleteProxyHostCommand(id, user.GetActorId(), user.GetActorName()), ct);
                 return TypedResults.NoContent();
             }
             catch (ProxyHostNotFoundException ex)
@@ -131,18 +125,16 @@ public static class ProxyHostEndpoints
             IMessageBus bus,
             CancellationToken ct) =>
         {
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
 
             var command = new UpdateProxyHostCommand(
                 id,
                 request.DomainNames,
                 request.DestinationUri,
                 request.IsEnabled,
-                actorId,
+                user.GetActorId(),
                 request.TlsMode,
-                request.HealthCheck);
+                request.HealthCheck,
+                user.GetActorName());
 
             try
             {
@@ -172,11 +164,8 @@ public static class ProxyHostEndpoints
             IMessageBus bus,
             CancellationToken ct) =>
         {
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
 
-            var command = new AssignCertificateCommand(id, request.CertificateId, actorId);
+            var command = new AssignCertificateCommand(id, request.CertificateId, user.GetActorId(), user.GetActorName());
 
             try
             {

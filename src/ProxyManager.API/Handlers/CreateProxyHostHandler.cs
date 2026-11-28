@@ -1,13 +1,17 @@
+using System.Text.Json;
+
 using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.AggregatesModel.ProxyHostAggregate;
 using West94.ProxyManager.Core.DTOs;
 using West94.ProxyManager.Core.Exceptions;
 using West94.ProxyManager.Core.Messages.Commands;
 using West94.ProxyManager.Core.Messages.Events;
+using West94.ProxyManager.Core.SeedWork;
 
 namespace West94.ProxyManager.API.Handlers;
 
-public sealed class CreateProxyHostHandler(IProxyHostRepository repository, IAuditLogRepository auditLog)
+public sealed class CreateProxyHostHandler(
+    IProxyHostRepository repository, IAuditLogRepository auditLog, IUnitOfWork unitOfWork)
 {
     public async Task<(ProxyHostDto, ProxyHostCreatedEvent)> Handle(CreateProxyHostCommand command, CancellationToken ct)
     {
@@ -37,12 +41,18 @@ public sealed class CreateProxyHostHandler(IProxyHostRepository repository, IAud
         var healthCheck = HealthCheckMapper.ToDomain(command.HealthCheck);
         var destination = DestinationUri.Parse(command.DestinationUri);
         var host = ProxyHost.Create(domains, destination, tlsMode: tlsMode, healthCheck: healthCheck);
-        await repository.AddAsync(host, ct);
-
-        await auditLog.AppendAsync(
-            AuditLogEntry.Create(command.ActorId, AuditOperation.Created, host.Id, null, null), ct);
-
         var dto = GetProxyHostsHandler.MapToDto(host);
+        var entry = AuditLogEntry.Create(
+            command.ActorId, command.ActorName, AuditOperation.Created, AuditResourceType.ProxyHost,
+            host.Id, host.DomainNames.FirstOrDefault(), null, JsonSerializer.Serialize(dto));
+
+        // The host and its audit entry are saved together or not at all (ADR 0006).
+        await unitOfWork.ExecuteInTransactionAsync(async token =>
+        {
+            await repository.AddAsync(host, token);
+            await auditLog.AppendAsync(entry, token);
+        }, ct);
+
         var @event = new ProxyHostCreatedEvent(
             host.Id,
             host.DomainNames.ToList(),

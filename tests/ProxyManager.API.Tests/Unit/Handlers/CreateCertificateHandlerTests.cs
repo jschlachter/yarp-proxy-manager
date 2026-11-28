@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using West94.ProxyManager.API.Handlers;
 using West94.ProxyManager.API.Tests.Unit.Fakes;
+using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.Exceptions;
 using West94.ProxyManager.Core.Messages.Commands;
 using West94.ProxyManager.Core.Messages.Events;
@@ -11,8 +12,10 @@ namespace West94.ProxyManager.API.Tests.Unit.Handlers;
 [Trait("Category", "Unit")]
 public class CreateCertificateHandlerTests
 {
-    private static CreateCertificateHandler MakeHandler(FakeCertificateRepository repo, FakeFileAssetClient files) =>
-        new(repo, files, NullLogger<CreateCertificateHandler>.Instance);
+    private static CreateCertificateHandler MakeHandler(
+        FakeCertificateRepository repo, FakeFileAssetClient files, FakeAuditLogRepository? auditLog = null) =>
+        new(repo, files, auditLog ?? new FakeAuditLogRepository(), new FakeUnitOfWork(),
+            NullLogger<CreateCertificateHandler>.Instance);
 
     private static (FakeFileAssetClient Files, Guid CertAssetId, Guid KeyAssetId) SeedPemAssets()
     {
@@ -151,5 +154,38 @@ public class CreateCertificateHandlerTests
         var stored = await repo.FindAsync(dto.Id);
         Assert.NotNull(stored);
         Assert.Equal("my-pfx", stored.Name);
+    }
+
+    [Fact]
+    public async Task Handle_ValidCommand_AppendsCreatedEntryWithoutPassPhrase()
+    {
+        var repo = new FakeCertificateRepository();
+        var auditLog = new FakeAuditLogRepository();
+        var (files, certAssetId) = SeedPfxAsset("top-secret-pass");
+        var handler = MakeHandler(repo, files, auditLog);
+        var command = new CreateCertificateCommand("my-pfx", "Pfx", certAssetId, null, "top-secret-pass", "user-1", "alice");
+
+        var (dto, _) = await handler.Handle(command, CancellationToken.None);
+
+        var entry = Assert.Single(auditLog.Entries);
+        Assert.Equal(AuditOperation.Created, entry.Operation);
+        Assert.Equal(AuditResourceType.Certificate, entry.ResourceType);
+        Assert.Equal(dto.Id, entry.ResourceId);
+        Assert.Equal("my-pfx", entry.ResourceName);
+        Assert.Equal("alice", entry.ActorName);
+        Assert.Null(entry.PreviousState);
+        Assert.NotNull(entry.NewState);
+        Assert.DoesNotContain("top-secret-pass", entry.NewState);
+    }
+
+    [Fact]
+    public async Task Handle_AuditAppendFails_Throws()
+    {
+        var (files, certAssetId) = SeedPfxAsset("secret");
+        var auditLog = new FakeAuditLogRepository { ThrowOnAppend = true };
+        var handler = MakeHandler(new FakeCertificateRepository(), files, auditLog);
+        var command = new CreateCertificateCommand("my-pfx", "Pfx", certAssetId, null, "secret", "user-1");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(command, CancellationToken.None));
     }
 }

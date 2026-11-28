@@ -62,17 +62,14 @@ public static class CertificateEndpoints
                     title: "Validation error",
                     detail: "'certificateAssetId' is required.");
 
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
-
             var command = new CreateCertificateCommand(
                 request.Name ?? string.Empty,
                 request.Format ?? string.Empty,
                 request.CertificateAssetId!.Value,
                 request.KeyAssetId,
                 request.PassPhrase,
-                actorId);
+                user.GetActorId(),
+                user.GetActorName());
 
             try
             {
@@ -95,11 +92,8 @@ public static class CertificateEndpoints
             IMessageBus bus,
             CancellationToken ct) =>
         {
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
 
-            var command = new UpdateCertificateCommand(id, request.Name, request.PassPhrase, actorId);
+            var command = new UpdateCertificateCommand(id, request.Name, request.PassPhrase, user.GetActorId(), user.GetActorName());
 
             try
             {
@@ -128,13 +122,10 @@ public static class CertificateEndpoints
             IMessageBus bus,
             CancellationToken ct) =>
         {
-            var actorId = user.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? user.FindFirstValue("sub")
-                ?? "unknown";
 
             try
             {
-                await bus.InvokeAsync(new DeleteCertificateCommand(id, actorId), ct);
+                await bus.InvokeAsync(new DeleteCertificateCommand(id, user.GetActorId(), user.GetActorName()), ct);
                 return TypedResults.NoContent();
             }
             catch (CertificateNotFoundException ex)

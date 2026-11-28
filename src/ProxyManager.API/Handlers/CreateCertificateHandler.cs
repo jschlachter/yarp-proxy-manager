@@ -1,15 +1,23 @@
+using System.Text.Json;
+
 using West94.ProxyManager.Infrastructure.Files;
+using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.AggregatesModel.CertificateAggregate;
 using West94.ProxyManager.Core.Certificates;
 using West94.ProxyManager.Core.DTOs;
 using West94.ProxyManager.Core.Exceptions;
 using West94.ProxyManager.Core.Messages.Commands;
 using West94.ProxyManager.Core.Messages.Events;
+using West94.ProxyManager.Core.SeedWork;
 
 namespace West94.ProxyManager.API.Handlers;
 
 public sealed class CreateCertificateHandler(
-    ICertificateRepository repository, IFileAssetClient files, ILogger<CreateCertificateHandler> logger)
+    ICertificateRepository repository,
+    IFileAssetClient files,
+    IAuditLogRepository auditLog,
+    IUnitOfWork unitOfWork,
+    ILogger<CreateCertificateHandler> logger)
 {
     public async Task<(CertificateDto, CertificateCreatedEvent)> Handle(CreateCertificateCommand command, CancellationToken ct)
     {
@@ -44,15 +52,27 @@ public sealed class CreateCertificateHandler(
             command.Name, format, command.CertificateAssetId, command.KeyAssetId,
             certAsset.FileName, keyAsset?.FileName, command.PassPhrase, subject);
 
-        await repository.AddAsync(cert, ct);
-
-        await files.CommitAsync(cert.CertificateAssetId, "certificate", cert.Id, ct);
-        if (cert.KeyAssetId is { } committedKeyAssetId)
-        {
-            await files.CommitAsync(committedKeyAssetId, "certificate", cert.Id, ct);
-        }
-
+        // The DTO carries no passphrase, so the stored state never records it.
         var dto = GetCertificatesHandler.MapToDto(cert);
+        var entry = AuditLogEntry.Create(
+            command.ActorId, command.ActorName, AuditOperation.Created, AuditResourceType.Certificate,
+            cert.Id, cert.Name, null, JsonSerializer.Serialize(dto));
+
+        // A failed asset commit rolls back the certificate and its entry; the still-staged assets
+        // are swept by the Files service. The Files calls themselves can't join the transaction.
+        await unitOfWork.ExecuteInTransactionAsync(async token =>
+        {
+            await repository.AddAsync(cert, token);
+
+            await files.CommitAsync(cert.CertificateAssetId, "certificate", cert.Id, token);
+            if (cert.KeyAssetId is { } committedKeyAssetId)
+            {
+                await files.CommitAsync(committedKeyAssetId, "certificate", cert.Id, token);
+            }
+
+            await auditLog.AppendAsync(entry, token);
+        }, ct);
+
         var @event = new CertificateCreatedEvent(cert.Id, cert.Name, cert.Format.ToString(), DateTimeOffset.UtcNow);
         return (dto, @event);
     }

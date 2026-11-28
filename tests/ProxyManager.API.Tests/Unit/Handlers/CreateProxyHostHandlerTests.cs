@@ -22,7 +22,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var (dto, _) = await handler.Handle(ValidCommand(), CancellationToken.None);
 
@@ -37,7 +37,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var (dto, _) = await handler.Handle(ValidCommand("added.example.com"), CancellationToken.None);
 
@@ -51,7 +51,7 @@ public class CreateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         repo.Seed(ProxyHost.Create(["existing.example.com"], DestinationUri.Parse("http://backend:8080")));
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         await Assert.ThrowsAsync<ProxyHostConflictException>(() =>
             handler.Handle(ValidCommand("existing.example.com"), CancellationToken.None));
@@ -62,7 +62,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = ValidCommand() with { DestinationUri = "not-a-uri" };
 
@@ -75,7 +75,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = ValidCommand() with { DomainNames = [] };
 
@@ -88,7 +88,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         await handler.Handle(ValidCommand(), CancellationToken.None);
 
@@ -104,7 +104,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var (dto, @event) = await handler.Handle(ValidCommand(), CancellationToken.None);
 
@@ -119,7 +119,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var (dto, _) = await handler.Handle(ValidCommand(), CancellationToken.None);
 
@@ -131,7 +131,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = ValidCommand() with { TlsMode = "LetsEncrypt" };
         var (dto, _) = await handler.Handle(command, CancellationToken.None);
@@ -144,7 +144,7 @@ public class CreateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new CreateProxyHostHandler(repo, auditLog);
+        var handler = new CreateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = ValidCommand() with { TlsMode = "NotARealMode" };
 
@@ -161,7 +161,7 @@ public class CreateProxyHostHandlerTests
     public async Task Handle_WithBothHealthChecks_StoresAndReturnsThem()
     {
         var repo = new FakeProxyHostRepository();
-        var handler = new CreateProxyHostHandler(repo, new FakeAuditLogRepository());
+        var handler = new CreateProxyHostHandler(repo, new FakeAuditLogRepository(), new FakeUnitOfWork());
 
         var (dto, _) = await handler.Handle(ValidCommand() with { HealthCheck = BothChecks }, CancellationToken.None);
 
@@ -176,7 +176,7 @@ public class CreateProxyHostHandlerTests
     [Fact]
     public async Task Handle_InvalidFailureRateLimit_ThrowsValidationException()
     {
-        var handler = new CreateProxyHostHandler(new FakeProxyHostRepository(), new FakeAuditLogRepository());
+        var handler = new CreateProxyHostHandler(new FakeProxyHostRepository(), new FakeAuditLogRepository(), new FakeUnitOfWork());
         var command = ValidCommand() with
         {
             HealthCheck = BothChecks with { Passive = new PassiveHealthCheckDto("TransportFailureRate", FailureRateLimit: 1.5) }
@@ -189,7 +189,7 @@ public class CreateProxyHostHandlerTests
     [Fact]
     public async Task Handle_UnknownHealthPolicy_ThrowsValidationException()
     {
-        var handler = new CreateProxyHostHandler(new FakeProxyHostRepository(), new FakeAuditLogRepository());
+        var handler = new CreateProxyHostHandler(new FakeProxyHostRepository(), new FakeAuditLogRepository(), new FakeUnitOfWork());
         var command = ValidCommand() with
         {
             HealthCheck = BothChecks with { Active = new ActiveHealthCheckDto("RandomGuess") }
@@ -197,5 +197,33 @@ public class CreateProxyHostHandlerTests
 
         var ex = await Assert.ThrowsAsync<ProxyHostValidationException>(() => handler.Handle(command, CancellationToken.None));
         Assert.Contains("healthCheck.active.policy", ex.Message);
+    }
+
+    [Fact]
+    public async Task Handle_ValidCommand_StoresNewStateAndResourceName()
+    {
+        var auditLog = new FakeAuditLogRepository();
+        var handler = new CreateProxyHostHandler(new FakeProxyHostRepository(), auditLog, new FakeUnitOfWork());
+
+        var (dto, _) = await handler.Handle(ValidCommand("state.example.com") with { ActorName = "alice" }, CancellationToken.None);
+
+        var entry = Assert.Single(auditLog.Entries);
+        Assert.Equal(AuditResourceType.ProxyHost, entry.ResourceType);
+        Assert.Equal(dto.Id, entry.ResourceId);
+        Assert.Equal("state.example.com", entry.ResourceName);
+        Assert.Equal("alice", entry.ActorName);
+        Assert.Null(entry.PreviousState);
+        Assert.Contains("state.example.com", entry.NewState);
+    }
+
+    [Fact]
+    public async Task Handle_AuditAppendFails_Throws()
+    {
+        var auditLog = new FakeAuditLogRepository { ThrowOnAppend = true };
+        var handler = new CreateProxyHostHandler(new FakeProxyHostRepository(), auditLog, new FakeUnitOfWork());
+
+        // The handler throws, so Wolverine never receives (or publishes) the event.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            handler.Handle(ValidCommand(), CancellationToken.None));
     }
 }

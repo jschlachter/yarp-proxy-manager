@@ -7,4 +7,5 @@ public sealed record CreateCertificateCommand(
     Guid CertificateAssetId,
     Guid? KeyAssetId,
     string? PassPhrase,
-    string ActorId);
+    string ActorId,
+    string? ActorName = null);

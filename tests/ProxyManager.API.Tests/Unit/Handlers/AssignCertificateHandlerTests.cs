@@ -1,5 +1,6 @@
 using West94.ProxyManager.API.Handlers;
 using West94.ProxyManager.API.Tests.Unit.Fakes;
+using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.AggregatesModel.CertificateAggregate;
 using West94.ProxyManager.Core.AggregatesModel.ProxyHostAggregate;
 using West94.ProxyManager.Core.Exceptions;
@@ -12,8 +13,8 @@ namespace West94.ProxyManager.API.Tests.Unit.Handlers;
 public class AssignCertificateHandlerTests
 {
     private static AssignCertificateHandler MakeHandler(
-        FakeProxyHostRepository hostRepo, FakeCertificateRepository certRepo) =>
-        new(hostRepo, certRepo);
+        FakeProxyHostRepository hostRepo, FakeCertificateRepository certRepo, FakeAuditLogRepository? auditLog = null) =>
+        new(hostRepo, certRepo, auditLog ?? new FakeAuditLogRepository(), new FakeUnitOfWork());
 
     private static ProxyHost MakeHost()
     {
@@ -98,5 +99,29 @@ public class AssignCertificateHandlerTests
 
         await Assert.ThrowsAsync<CertificateNotFoundException>(() =>
             handler.Handle(new AssignCertificateCommand(host.Id, Guid.NewGuid(), "actor-1"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Handle_AssignValidCert_AppendsUpdatedEntryForHost()
+    {
+        var hostRepo = new FakeProxyHostRepository();
+        var certRepo = new FakeCertificateRepository();
+        var auditLog = new FakeAuditLogRepository();
+        var host = MakeHost();
+        var cert = MakeCert();
+        hostRepo.Seed(host);
+        certRepo.Seed(cert);
+        var handler = MakeHandler(hostRepo, certRepo, auditLog);
+
+        await handler.Handle(new AssignCertificateCommand(host.Id, cert.Id, "actor-1", "alice"), CancellationToken.None);
+
+        var entry = Assert.Single(auditLog.Entries);
+        Assert.Equal(AuditOperation.Updated, entry.Operation);
+        Assert.Equal(AuditResourceType.ProxyHost, entry.ResourceType);
+        Assert.Equal(host.Id, entry.ResourceId);
+        Assert.Equal("assign-test.example.com", entry.ResourceName);
+        Assert.Equal("alice", entry.ActorName);
+        Assert.DoesNotContain(cert.Id.ToString(), entry.PreviousState);
+        Assert.Contains(cert.Id.ToString(), entry.NewState);
     }
 }

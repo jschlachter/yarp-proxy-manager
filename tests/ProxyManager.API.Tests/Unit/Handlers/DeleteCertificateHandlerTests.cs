@@ -1,5 +1,6 @@
 using West94.ProxyManager.API.Handlers;
 using West94.ProxyManager.API.Tests.Unit.Fakes;
+using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.AggregatesModel.CertificateAggregate;
 using West94.ProxyManager.Core.Exceptions;
 using West94.ProxyManager.Core.Messages.Commands;
@@ -10,7 +11,8 @@ namespace West94.ProxyManager.API.Tests.Unit.Handlers;
 [Trait("Category", "Unit")]
 public class DeleteCertificateHandlerTests
 {
-    private static DeleteCertificateHandler MakeHandler(FakeCertificateRepository repo) => new(repo);
+    private static DeleteCertificateHandler MakeHandler(FakeCertificateRepository repo, FakeAuditLogRepository? auditLog = null) =>
+        new(repo, auditLog ?? new FakeAuditLogRepository(), new FakeUnitOfWork());
 
     [Fact]
     public async Task Handle_ExistingId_ReturnsCertificateDeletedEvent()
@@ -48,5 +50,25 @@ public class DeleteCertificateHandlerTests
 
         await Assert.ThrowsAsync<CertificateNotFoundException>(() =>
             handler.Handle(new DeleteCertificateCommand(Guid.NewGuid(), "actor-1"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Handle_ExistingId_AppendsDeletedEntryWithPreviousState()
+    {
+        var repo = new FakeCertificateRepository();
+        var auditLog = new FakeAuditLogRepository();
+        var cert = TestCertificates.Create("doomed", CertificateFormat.Pfx);
+        repo.Seed(cert);
+        var handler = MakeHandler(repo, auditLog);
+
+        await handler.Handle(new DeleteCertificateCommand(cert.Id, "actor-1", "alice"), CancellationToken.None);
+
+        var entry = Assert.Single(auditLog.Entries);
+        Assert.Equal(AuditOperation.Deleted, entry.Operation);
+        Assert.Equal(AuditResourceType.Certificate, entry.ResourceType);
+        Assert.Equal(cert.Id, entry.ResourceId);
+        Assert.Equal("doomed", entry.ResourceName);
+        Assert.Contains("doomed", entry.PreviousState);
+        Assert.Null(entry.NewState);
     }
 }

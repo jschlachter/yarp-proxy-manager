@@ -8,4 +8,5 @@ public sealed record UpdateCertificateCommand(
     Guid Id,
     string? Name,
     string? PassPhrase,
-    string ActorId);
+    string ActorId,
+    string? ActorName = null);

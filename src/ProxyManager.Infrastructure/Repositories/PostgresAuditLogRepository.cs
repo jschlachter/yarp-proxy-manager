@@ -14,41 +14,48 @@ public sealed class PostgresAuditLogRepository(ProxyManagerDbContext db) : IAudi
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<AuditLogEntry>> GetByProxyHostAsync(
-        Guid proxyHostId,
-        DateTimeOffset? from = null,
-        DateTimeOffset? to = null,
-        int page = 1,
-        int pageSize = 50,
-        CancellationToken ct = default)
+    /// <inheritdoc />
+    public async Task<(IReadOnlyList<AuditLogEntry> Items, int TotalCount)> QueryAsync(
+        AuditLogFilter filter, int page, int pageSize, CancellationToken ct = default)
     {
-        IQueryable<AuditLogEntry> query = db.AuditLogEntries
-            .AsNoTracking()
-            .Where(e => e.ProxyHostId == proxyHostId);
+        IQueryable<AuditLogEntry> query = db.AuditLogEntries.AsNoTracking();
 
-        if (from is not null)
+        if (filter.From is { } from)
             query = query.Where(e => e.OccurredAt >= from);
-        if (to is not null)
+        if (filter.To is { } to)
             query = query.Where(e => e.OccurredAt <= to);
+        if (filter.ResourceType is { } resourceType)
+            query = query.Where(e => e.ResourceType == resourceType);
+        if (filter.Operation is { } operation)
+            query = query.Where(e => e.Operation == operation);
+        if (!string.IsNullOrWhiteSpace(filter.Actor))
+        {
+            var pattern = ContainsPattern(filter.Actor);
+            query = query.Where(e =>
+                EF.Functions.ILike(e.ActorName!, pattern, @"\") || EF.Functions.ILike(e.ActorId, pattern, @"\"));
+        }
+        if (!string.IsNullOrWhiteSpace(filter.Search))
+        {
+            var pattern = ContainsPattern(filter.Search);
+            query = query.Where(e => EF.Functions.ILike(e.ResourceName!, pattern, @"\"));
+        }
 
-        return await query
+        var total = await query.CountAsync(ct);
+        var items = await query
             .OrderByDescending(e => e.OccurredAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
+
+        return (items, total);
     }
-
-    public async Task<IReadOnlyList<AuditLogEntry>> GetAllAsync(
-        int page, int pageSize, CancellationToken ct = default) =>
-        await db.AuditLogEntries
-            .AsNoTracking()
-            .OrderByDescending(e => e.OccurredAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(ct);
 
     public async Task<int> PurgeOlderThanAsync(DateTimeOffset cutoff, CancellationToken ct = default) =>
         await db.AuditLogEntries
             .Where(e => e.OccurredAt < cutoff)
             .ExecuteDeleteAsync(ct);
+
+    /// <summary>Wraps user input in <c>%…%</c>, escaping LIKE wildcards so they match literally.</summary>
+    private static string ContainsPattern(string value) =>
+        "%" + value.Trim().Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_") + "%";
 }

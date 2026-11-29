@@ -110,21 +110,25 @@ export interface MaintainerAssignment {
   assignedAt: string;
 }
 
-/** @future — pending ProxyManager API implementation */
-export interface AuditEntry {
+export type AuditOperation = "Created" | "Updated" | "Deleted";
+export type AuditResourceType = "ProxyHost" | "Certificate";
+
+/**
+ * One audit log entry from GET /api/audit-log (ADR 0006). `previousState`/`newState` are the
+ * resource's DTO as raw JSON strings. Entries written before ADR 0006 have no actor or resource
+ * name, so the UI falls back to the IDs.
+ */
+export interface AuditLogEntry {
   id: string;
   occurredAt: string;
   actorId: string;
-  actorName: string;
-  action:
-    | "host.create"
-    | "host.update"
-    | "host.delete"
-    | "maintainer.assign"
-    | "maintainer.remove";
-  proxyHostId: string;
-  proxyHostName: string;
-  detail: Record<string, unknown> | null;
+  actorName: string | null;
+  operation: AuditOperation;
+  resourceType: AuditResourceType;
+  resourceId: string;
+  resourceName: string | null;
+  previousState: string | null;
+  newState: string | null;
 }
 
 export interface ProblemDetails {

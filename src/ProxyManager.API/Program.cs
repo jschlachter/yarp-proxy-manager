@@ -49,7 +49,8 @@ try
             options.Audience = builder.Configuration["Authentication:Audience"];
         });
 
-    builder.Services.AddAuthorization();
+    builder.Services.AddProxyManagerAuthorization(builder.Configuration);
+    builder.Services.AddProxyManagerProblemDetails();
 
     builder.Services.Configure<RabbitMqOptions>(
         builder.Configuration.GetSection(RabbitMqOptions.Section));
@@ -101,6 +102,7 @@ try
     var app = builder.Build();
 
     app.UseForwardedHeaders();
+    app.UseExceptionHandler();
 
     if (app.Environment.IsDevelopment())
     {
@@ -125,6 +127,7 @@ try
 
     app.MapProxyHostEndpoints();
     app.MapCertificateEndpoints();
+    app.MapAuditLogEndpoints();
 
     Log.Information("Starting Proxy Manager API host...");
     app.Run();

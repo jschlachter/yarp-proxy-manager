@@ -25,7 +25,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, false, "actor-1");
 
@@ -42,7 +42,7 @@ public class UpdateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(Guid.NewGuid(), null, null, false, "actor-1");
 
@@ -56,7 +56,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, "not-a-uri", null, "actor-1");
 
@@ -70,7 +70,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, false, "actor-99");
 
@@ -80,7 +80,7 @@ public class UpdateProxyHostHandlerTests
         var entry = auditLog.Entries[0];
         Assert.Equal(AuditOperation.Updated, entry.Operation);
         Assert.Equal("actor-99", entry.ActorId);
-        Assert.Equal(host.Id, entry.ProxyHostId);
+        Assert.Equal(host.Id, entry.ResourceId);
         Assert.NotNull(entry.PreviousState);
         Assert.NotNull(entry.NewState);
     }
@@ -91,7 +91,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, false, "actor-1");
 
@@ -109,7 +109,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, "https://new-backend:9000", null, "actor-1");
 
@@ -124,7 +124,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, null, "actor-1", "LetsEncrypt");
 
@@ -139,7 +139,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, false, "actor-1");
 
@@ -154,7 +154,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHost(repo);
         var auditLog = new FakeAuditLogRepository();
-        var handler = new UpdateProxyHostHandler(repo, auditLog);
+        var handler = new UpdateProxyHostHandler(repo, auditLog, new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, null, "actor-1", "NotARealMode");
 
@@ -181,7 +181,7 @@ public class UpdateProxyHostHandlerTests
         var repo = new FakeProxyHostRepository();
         var host = SeedHostWithPassiveCheck(repo);
         var original = host.HealthCheck;
-        var handler = new UpdateProxyHostHandler(repo, new FakeAuditLogRepository());
+        var handler = new UpdateProxyHostHandler(repo, new FakeAuditLogRepository(), new FakeUnitOfWork());
 
         var (dto, _) = await handler.Handle(
             new UpdateProxyHostCommand(host.Id, null, null, false, "actor-1"), CancellationToken.None);
@@ -195,7 +195,7 @@ public class UpdateProxyHostHandlerTests
     {
         var repo = new FakeProxyHostRepository();
         var host = SeedHostWithPassiveCheck(repo);
-        var handler = new UpdateProxyHostHandler(repo, new FakeAuditLogRepository());
+        var handler = new UpdateProxyHostHandler(repo, new FakeAuditLogRepository(), new FakeUnitOfWork());
 
         var command = new UpdateProxyHostCommand(host.Id, null, null, null, "actor-1",
             HealthCheck: new HealthCheckDto("HealthyAndUnknown", null, null));

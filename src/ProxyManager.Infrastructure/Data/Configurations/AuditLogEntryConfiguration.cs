@@ -20,9 +20,23 @@ internal sealed class AuditLogEntryConfiguration : IEntityTypeConfiguration<Audi
             .HasColumnName("operation")
             .IsRequired();
 
-        builder.Property(x => x.ProxyHostId)
-            .HasColumnName("proxy_host_id")
+        builder.Property(x => x.ActorName)
+            .HasColumnName("actor_name")
+            .HasMaxLength(256);
+
+        builder.Property(x => x.ResourceType)
+            .HasColumnName("resource_type")
+            .HasConversion<string>()
+            .HasMaxLength(32)
             .IsRequired();
+
+        builder.Property(x => x.ResourceId)
+            .HasColumnName("resource_id")
+            .IsRequired();
+
+        builder.Property(x => x.ResourceName)
+            .HasColumnName("resource_name")
+            .HasMaxLength(256);
 
         builder.Property(x => x.PreviousState)
             .HasColumnName("previous_state");

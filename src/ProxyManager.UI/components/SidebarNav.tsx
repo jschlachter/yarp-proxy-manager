@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { MODULE_REGISTRY } from "@/lib/modules";
 import { cn } from "@/lib/utils";
 
-export function SidebarNav() {
+export function SidebarNav({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
-  const enabledModules = MODULE_REGISTRY.filter((m) => m.enabled);
+  const enabledModules = MODULE_REGISTRY.filter((m) => m.enabled && (isAdmin || !m.adminOnly));
 
   return (
     <nav className="flex-1 px-3 py-4 space-y-1">

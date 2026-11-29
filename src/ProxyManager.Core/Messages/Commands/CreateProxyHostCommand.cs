@@ -8,4 +8,5 @@ public sealed record CreateProxyHostCommand(
     string DestinationUri,
     string ActorId,
     string? TlsMode = null,
-    HealthCheckDto? HealthCheck = null);
+    HealthCheckDto? HealthCheck = null,
+    string? ActorName = null);

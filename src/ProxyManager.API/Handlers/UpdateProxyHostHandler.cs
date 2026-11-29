@@ -6,10 +6,12 @@ using West94.ProxyManager.Core.DTOs;
 using West94.ProxyManager.Core.Exceptions;
 using West94.ProxyManager.Core.Messages.Commands;
 using West94.ProxyManager.Core.Messages.Events;
+using West94.ProxyManager.Core.SeedWork;
 
 namespace West94.ProxyManager.API.Handlers;
 
-public sealed class UpdateProxyHostHandler(IProxyHostRepository repository, IAuditLogRepository auditLog)
+public sealed class UpdateProxyHostHandler(
+    IProxyHostRepository repository, IAuditLogRepository auditLog, IUnitOfWork unitOfWork)
 {
     public async Task<(ProxyHostDto, ProxyHostUpdatedEvent)> Handle(UpdateProxyHostCommand command, CancellationToken ct)
     {
@@ -50,13 +52,17 @@ public sealed class UpdateProxyHostHandler(IProxyHostRepository repository, IAud
         if (command.HealthCheck is not null)
             host.ConfigureHealthCheck(HealthCheckMapper.ToDomain(command.HealthCheck));
 
-        await repository.UpdateAsync(host, ct);
-
         var dto = GetProxyHostsHandler.MapToDto(host);
-        var newState = JsonSerializer.Serialize(dto);
+        var entry = AuditLogEntry.Create(
+            command.ActorId, command.ActorName, AuditOperation.Updated, AuditResourceType.ProxyHost,
+            host.Id, host.DomainNames.FirstOrDefault(), previousState, JsonSerializer.Serialize(dto));
 
-        await auditLog.AppendAsync(
-            AuditLogEntry.Create(command.ActorId, AuditOperation.Updated, host.Id, previousState, newState), ct);
+        // The change and its audit entry are saved together or not at all (ADR 0006).
+        await unitOfWork.ExecuteInTransactionAsync(async token =>
+        {
+            await repository.UpdateAsync(host, token);
+            await auditLog.AppendAsync(entry, token);
+        }, ct);
 
         var @event = new ProxyHostUpdatedEvent(
             host.Id,

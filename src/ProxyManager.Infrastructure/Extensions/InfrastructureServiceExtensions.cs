@@ -7,6 +7,7 @@ using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.AggregatesModel.CertificateAggregate;
 using West94.ProxyManager.Core.AggregatesModel.ProxyHostAggregate;
 using West94.ProxyManager.Core.Configuration;
+using West94.ProxyManager.Core.SeedWork;
 using West94.ProxyManager.Infrastructure.Data;
 using West94.ProxyManager.Infrastructure.Files;
 using West94.ProxyManager.Infrastructure.Options;
@@ -35,6 +36,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IProxyHostRepository, PostgresProxyHostRepository>();
         services.AddScoped<IAuditLogRepository, PostgresAuditLogRepository>();
         services.AddScoped<ICertificateRepository, PostgresCertificateRepository>();
+        services.AddScoped<IUnitOfWork, PostgresUnitOfWork>();
 
         return services;
     }

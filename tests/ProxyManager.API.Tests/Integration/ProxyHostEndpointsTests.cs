@@ -2,9 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 using West94.ProxyManager.API.Tests.Helpers;
+using West94.ProxyManager.API.Tests.Unit.Fakes;
+using West94.ProxyManager.Core.AggregatesModel.AuditLogAggregate;
 using West94.ProxyManager.Core.AggregatesModel.ProxyHostAggregate;
 using West94.ProxyManager.Core.DTOs;
 
@@ -270,6 +274,26 @@ public sealed class ProxyHostEndpointsTests : IAsyncDisposable
         var response = await _client.PostAsJsonAsync("/api/proxyhosts", body);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateProxyHost_AuditAppendFails_Returns500ProblemAndSavesNothing()
+    {
+        using var failing = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            services.AddScoped<IAuditLogRepository>(_ => new FakeAuditLogRepository { ThrowOnAppend = true })));
+        using var client = failing.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestJwtFactory.CreateToken());
+
+        var response = await client.PostAsJsonAsync("/api/proxyhosts",
+            new { domainNames = new[] { "rolled-back.example.com" }, destinationUri = "http://backend:8080" });
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.Equal("The change was not saved.", problem?.Detail);
+
+        var hosts = await client.GetFromJsonAsync<PagedResult<ProxyHostDto>>("/api/proxyhosts?pageSize=100");
+        Assert.DoesNotContain(hosts!.Items, h => h.DomainNames.Contains("rolled-back.example.com"));
     }
 
     public async ValueTask DisposeAsync()

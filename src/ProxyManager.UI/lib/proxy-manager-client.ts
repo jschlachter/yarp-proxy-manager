@@ -1,4 +1,5 @@
 import type {
+  AuditLogEntry,
   Certificate,
   FileAsset,
   HealthCheck,
@@ -253,4 +254,35 @@ export function deleteCertificate(session: UserSession, id: string): Promise<voi
   return apiFetch<void>(session, `/api/certificates/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+export interface PaginatedAuditLog {
+  items: AuditLogEntry[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+}
+
+/** Filters accepted by GET /api/audit-log; unset (or empty) ones are left off the query string. */
+export interface AuditLogParams {
+  from?: string;
+  to?: string;
+  resourceType?: string;
+  operation?: string;
+  actor?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function listAuditLog(
+  session: UserSession,
+  params: AuditLogParams
+): Promise<PaginatedAuditLog> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") query.set(key, String(value));
+  }
+  const qs = query.toString();
+  return apiFetch<PaginatedAuditLog>(session, `/api/audit-log${qs ? `?${qs}` : ""}`);
 }

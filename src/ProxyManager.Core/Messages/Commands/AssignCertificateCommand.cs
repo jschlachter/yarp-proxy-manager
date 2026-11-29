@@ -4,4 +4,5 @@ namespace West94.ProxyManager.Core.Messages.Commands;
 public sealed record AssignCertificateCommand(
     Guid ProxyHostId,
     Guid? CertificateId,
-    string ActorId);
+    string ActorId,
+    string? ActorName = null);

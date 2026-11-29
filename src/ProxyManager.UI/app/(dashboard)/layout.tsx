@@ -39,7 +39,7 @@ export default async function DashboardLayout({
           </div>
         </div>
 
-        <SidebarNav />
+        <SidebarNav isAdmin={session.isAdmin} />
 
         <div className="mx-3 mb-3 rounded-xl border border-sidebar-border bg-sidebar-accent/40 px-3 py-2.5 flex items-center justify-between gap-2">
           <UserMenu userName={userName} initials={initials} accountUrl={accountUrl} />

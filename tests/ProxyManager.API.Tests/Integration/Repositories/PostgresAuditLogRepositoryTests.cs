@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -20,6 +22,7 @@ public sealed class PostgresAuditLogRepositoryTests : IAsyncLifetime
         .Build();
 
     private IServiceScope _scope = null!;
+    private ProxyManagerDbContext _db = null!;
     private IAuditLogRepository _repo = null!;
 
     async ValueTask IAsyncLifetime.InitializeAsync()
@@ -36,8 +39,8 @@ public sealed class PostgresAuditLogRepositoryTests : IAsyncLifetime
         var provider = services.BuildServiceProvider();
         _scope = provider.CreateScope();
 
-        var db = _scope.ServiceProvider.GetRequiredService<ProxyManagerDbContext>();
-        await db.Database.MigrateAsync();
+        _db = _scope.ServiceProvider.GetRequiredService<ProxyManagerDbContext>();
+        await _db.Database.MigrateAsync();
 
         _repo = _scope.ServiceProvider.GetRequiredService<IAuditLogRepository>();
     }
@@ -48,114 +51,152 @@ public sealed class PostgresAuditLogRepositoryTests : IAsyncLifetime
         await _postgres.DisposeAsync();
     }
 
-    private static AuditLogEntry MakeEntry(Guid proxyHostId, AuditOperation op = AuditOperation.Created,
+    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
+
+    private static AuditLogEntry MakeEntry(
+        AuditResourceType type = AuditResourceType.ProxyHost,
+        string actorId = "actor-test",
+        string? actorName = null,
+        string? resourceName = null,
         DateTimeOffset? at = null)
     {
-        var entry = AuditLogEntry.Create("actor-test", op, proxyHostId, null, null);
+        var entry = AuditLogEntry.Create(actorId, actorName, AuditOperation.Created, type, Guid.NewGuid(), resourceName, null, null);
         return at is null ? entry : entry with { OccurredAt = at.Value };
     }
 
+    private Task<(IReadOnlyList<AuditLogEntry> Items, int TotalCount)> Query(AuditLogFilter filter, int page = 1, int pageSize = 50) =>
+        _repo.QueryAsync(filter, page, pageSize);
+
     [Fact]
-    public async Task AppendAsync_And_GetByProxyHostAsync_RoundTrip()
+    public async Task AppendAsync_And_QueryAsync_RoundTripAllFields()
     {
-        var id = Guid.NewGuid();
-        var entry = MakeEntry(id);
+        var entry = AuditLogEntry.Create(
+            "sub-1", "alice", AuditOperation.Updated, AuditResourceType.Certificate, Guid.NewGuid(), "my-cert", "{\"a\":1}", "{\"a\":2}");
 
         await _repo.AppendAsync(entry);
-        var results = await _repo.GetByProxyHostAsync(id);
+        var (items, _) = await Query(new AuditLogFilter());
 
-        Assert.Single(results);
-        Assert.Equal(id, results[0].ProxyHostId);
-        Assert.Equal("actor-test", results[0].ActorId);
+        var read = Assert.Single(items);
+        Assert.Equal(entry.ResourceId, read.ResourceId);
+        Assert.Equal(AuditResourceType.Certificate, read.ResourceType);
+        Assert.Equal("my-cert", read.ResourceName);
+        Assert.Equal("alice", read.ActorName);
+        Assert.Equal(AuditOperation.Updated, read.Operation);
     }
 
     [Fact]
-    public async Task GetByProxyHostAsync_FiltersByProxyHostId()
+    public async Task QueryAsync_Pagination_ReturnsNewestFirstWithTotal()
     {
-        var id1 = Guid.NewGuid();
-        var id2 = Guid.NewGuid();
-        await _repo.AppendAsync(MakeEntry(id1));
-        await _repo.AppendAsync(MakeEntry(id2));
+        var entries = Enumerable.Range(0, 5).Select(i => MakeEntry(at: Now.AddMinutes(-i))).ToList();
+        foreach (var e in entries)
+            await _repo.AppendAsync(e);
 
-        var results = await _repo.GetByProxyHostAsync(id1);
+        var (page2, total) = await Query(new AuditLogFilter(), page: 2, pageSize: 2);
 
-        Assert.Single(results);
-        Assert.Equal(id1, results[0].ProxyHostId);
+        Assert.Equal(5, total);
+        Assert.Equal([entries[2].Id, entries[3].Id], page2.Select(e => e.Id));
     }
 
     [Fact]
-    public async Task GetByProxyHostAsync_FromFilter_ExcludesEarlierEntries()
+    public async Task QueryAsync_DateRange_ExcludesEntriesOutside()
     {
-        var id = Guid.NewGuid();
-        var t0 = DateTimeOffset.UtcNow.AddHours(-2);
-        var t1 = DateTimeOffset.UtcNow.AddHours(-1);
-        var t2 = DateTimeOffset.UtcNow;
-        await _repo.AppendAsync(MakeEntry(id, at: t0));
-        await _repo.AppendAsync(MakeEntry(id, at: t1));
-        await _repo.AppendAsync(MakeEntry(id, at: t2));
+        await _repo.AppendAsync(MakeEntry(at: Now.AddHours(-3)));
+        await _repo.AppendAsync(MakeEntry(at: Now.AddHours(-2)));
+        await _repo.AppendAsync(MakeEntry(at: Now.AddHours(-1)));
+        await _repo.AppendAsync(MakeEntry(at: Now));
 
-        var results = await _repo.GetByProxyHostAsync(id, from: t1);
+        var (_, total) = await Query(new AuditLogFilter(From: Now.AddHours(-2.5), To: Now.AddMinutes(-30)));
 
-        Assert.Equal(2, results.Count);
+        Assert.Equal(2, total);
     }
 
     [Fact]
-    public async Task GetByProxyHostAsync_ToFilter_ExcludesLaterEntries()
+    public async Task QueryAsync_ResourceType_FiltersByType()
     {
-        var id = Guid.NewGuid();
-        var t0 = DateTimeOffset.UtcNow.AddHours(-2);
-        var t1 = DateTimeOffset.UtcNow.AddHours(-1);
-        var t2 = DateTimeOffset.UtcNow;
-        await _repo.AppendAsync(MakeEntry(id, at: t0));
-        await _repo.AppendAsync(MakeEntry(id, at: t1));
-        await _repo.AppendAsync(MakeEntry(id, at: t2));
+        await _repo.AppendAsync(MakeEntry());
+        var cert = MakeEntry(type: AuditResourceType.Certificate);
+        await _repo.AppendAsync(cert);
 
-        var results = await _repo.GetByProxyHostAsync(id, to: t1);
+        var (items, _) = await Query(new AuditLogFilter(ResourceType: AuditResourceType.Certificate));
 
-        Assert.Equal(2, results.Count);
+        Assert.Equal(cert.Id, Assert.Single(items).Id);
+    }
+
+    [Theory]
+    [InlineData("ALI")]
+    [InlineData("SUB-ALICE")]
+    public async Task QueryAsync_Actor_ILikeOnNameOrId(string actor)
+    {
+        await _repo.AppendAsync(MakeEntry(actorId: "sub-bob", actorName: "bob"));
+        var alice = MakeEntry(actorId: "sub-alice", actorName: "Alice");
+        await _repo.AppendAsync(alice);
+
+        var (items, _) = await Query(new AuditLogFilter(Actor: actor));
+
+        Assert.Equal(alice.Id, Assert.Single(items).Id);
     }
 
     [Fact]
-    public async Task GetByProxyHostAsync_Pagination_ReturnsCorrectPage()
+    public async Task QueryAsync_Search_ILikeOnResourceName()
     {
-        var id = Guid.NewGuid();
-        for (var i = 0; i < 5; i++)
-            await _repo.AppendAsync(MakeEntry(id));
+        await _repo.AppendAsync(MakeEntry(resourceName: "blog.test"));
+        await _repo.AppendAsync(MakeEntry(resourceName: null));
+        var shop = MakeEntry(resourceName: "Shop.Example.com");
+        await _repo.AppendAsync(shop);
 
-        var page1 = await _repo.GetByProxyHostAsync(id, page: 1, pageSize: 2);
-        var page2 = await _repo.GetByProxyHostAsync(id, page: 2, pageSize: 2);
-        var page3 = await _repo.GetByProxyHostAsync(id, page: 3, pageSize: 2);
+        var (items, _) = await Query(new AuditLogFilter(Search: "shop.EXAMPLE"));
 
-        Assert.Equal(2, page1.Count);
-        Assert.Equal(2, page2.Count);
-        Assert.Single(page3);
+        Assert.Equal(shop.Id, Assert.Single(items).Id);
+    }
+
+    [Theory]
+    [InlineData("100%")]
+    [InlineData("a_b")]
+    public async Task QueryAsync_Search_TreatsWildcardsLiterally(string search)
+    {
+        var literal = MakeEntry(resourceName: $"x-{search}-y");
+        await _repo.AppendAsync(literal);
+        await _repo.AppendAsync(MakeEntry(resourceName: "100 percent axb"));
+
+        var (items, _) = await Query(new AuditLogFilter(Search: search));
+
+        Assert.Equal(literal.Id, Assert.Single(items).Id);
     }
 
     [Fact]
     public async Task PurgeOlderThanAsync_DeletesOnlyOldEntries()
     {
-        var id = Guid.NewGuid();
-        var old = DateTimeOffset.UtcNow.AddDays(-100);
-        var recent = DateTimeOffset.UtcNow;
-        await _repo.AppendAsync(MakeEntry(id, at: old));
-        await _repo.AppendAsync(MakeEntry(id, at: recent));
+        await _repo.AppendAsync(MakeEntry(at: DateTimeOffset.UtcNow.AddDays(-100)));
+        await _repo.AppendAsync(MakeEntry(at: DateTimeOffset.UtcNow));
 
-        var cutoff = DateTimeOffset.UtcNow.AddDays(-91);
-        var deleted = await _repo.PurgeOlderThanAsync(cutoff);
+        var deleted = await _repo.PurgeOlderThanAsync(DateTimeOffset.UtcNow.AddDays(-91));
 
         Assert.Equal(1, deleted);
-        var remaining = await _repo.GetByProxyHostAsync(id);
-        Assert.Single(remaining);
+        var (_, total) = await Query(new AuditLogFilter());
+        Assert.Equal(1, total);
     }
 
     [Fact]
-    public async Task GetAllAsync_ReturnsPaginatedEntriesDescending()
+    public async Task GeneralizeAuditLogMigration_BackfillsExistingRowsAsProxyHost()
     {
-        for (var i = 0; i < 3; i++)
-            await _repo.AppendAsync(MakeEntry(Guid.NewGuid()));
+        var migrator = _db.GetService<IMigrator>();
+        await migrator.MigrateAsync("AddProxyHostHealthCheck");
 
-        var page1 = await _repo.GetAllAsync(1, 2);
+        var id = Guid.NewGuid();
+        var hostId = Guid.NewGuid();
+        await _db.Database.ExecuteSqlAsync($"""
+            INSERT INTO audit_log_entries ("Id", actor_id, operation, proxy_host_id, occurred_at)
+            VALUES ({id}, 'legacy-sub', 1, {hostId}, now())
+            """);
 
-        Assert.Equal(2, page1.Count);
+        await migrator.MigrateAsync();
+
+        var (items, _) = await Query(new AuditLogFilter());
+        var row = Assert.Single(items);
+        Assert.Equal(id, row.Id);
+        Assert.Equal(AuditResourceType.ProxyHost, row.ResourceType);
+        Assert.Equal(hostId, row.ResourceId);
+        Assert.Null(row.ActorName);
+        Assert.Null(row.ResourceName);
     }
 }

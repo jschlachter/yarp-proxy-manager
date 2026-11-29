@@ -21,14 +21,23 @@ public static class TestJwtFactory
 
     public static SecurityKey GetSigningKey() => SigningKey;
 
-    /// <summary>Creates a signed JWT with the given subject claim.</summary>
-    public static string CreateToken(string sub = "test-user")
+    /// <summary>The admin group the API's <c>Admin</c> policy requires by default.</summary>
+    public const string AdminGroup = "proxy-admins";
+
+    /// <summary>
+    /// Creates a signed JWT with the given subject, an optional <c>preferred_username</c>, and one
+    /// <c>groups</c> claim per group (serialized as a JSON array when there are several).
+    /// </summary>
+    public static string CreateToken(string sub = "test-user", string? username = null, params string[] groups)
     {
-        var claims = new[]
-        {
-            new Claim(JwtRegisteredClaimNames.Sub, sub),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-        };
+        List<Claim> claims =
+        [
+            new(JwtRegisteredClaimNames.Sub, sub),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+        ];
+        if (username is not null)
+            claims.Add(new Claim("preferred_username", username));
+        claims.AddRange(groups.Select(g => new Claim("groups", g)));
 
         var token = new JwtSecurityToken(
             issuer: TestIssuer,

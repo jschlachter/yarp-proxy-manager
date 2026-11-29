@@ -14,4 +14,5 @@ public sealed record UpdateProxyHostCommand(
     bool? IsEnabled,
     string ActorId,
     string? TlsMode = null,
-    HealthCheckDto? HealthCheck = null);
+    HealthCheckDto? HealthCheck = null,
+    string? ActorName = null);
